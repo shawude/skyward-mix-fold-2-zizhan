@@ -1,0 +1,35 @@
+name: 故障反馈
+description: 报告 MIX Fold 2 外屏版的启动、显示、触控或存储问题
+title: "[zizhan] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        公开反馈请删除序列号、IMEI、账号、网络名称和个人路径。不要上传密码、密钥、完整分区或未处理的日志。
+  - type: input
+    id: build
+    attributes:
+      label: 镜像版本或 Git 提交
+      placeholder: v0.6.1-zizhan.1
+    validations:
+      required: true
+  - type: input
+    id: firmware
+    attributes:
+      label: MIUI 版本、Android 版本及当前槽位
+      placeholder: V13.1.6.0.SLRCNXM / Android 12 / A
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: 复现步骤和实际现象
+      description: 请写明设备是否折叠、从哪个页面开始、操作后看到什么、是否能正常唤醒并返回系统。
+    validations:
+      required: true
+  - type: textarea
+    id: excerpt
+    attributes:
+      label: 相关错误片段（可选）
+      description: 仅贴已脱敏且与问题有关的几行内容。
+      render: text
