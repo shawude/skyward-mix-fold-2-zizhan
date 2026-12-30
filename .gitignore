@@ -1,0 +1,34 @@
+# Build products and local copies of partition images
+/target/
+/out/
+/stock/
+/dist/
+*.img
+*.img.*
+*.tgz
+*.tar.gz
+*.log
+
+# Device inputs and fonts restored locally by the preparation scripts
+/resources/firmware/
+/resources/modules/
+/resources/lib64/
+/resources/fonts/MiSansVF.ttf
+
+# Local environment, diagnostics and signing material
+/.venv/
+__pycache__/
+*.py[cod]
+.env
+.env.*
+*.jks
+*.keystore
+keystore.properties
+*.p12
+*.pem
+*.key
+*.cer
+/.idea/
+/.vscode/
+.DS_Store
+Thumbs.db

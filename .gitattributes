@@ -1,0 +1,9 @@
+* text=auto eol=lf
+*.ttf binary
+*.so binary
+*.bin binary
+*.img binary
+*.zip binary
+*.png binary
+*.jpg binary
+crates/skyward-programs/tests/loaded/program binary
