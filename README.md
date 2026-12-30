@@ -1,47 +1,82 @@
-# Skyward Recovery · 小米 MIX Fold 2 外屏版
+# Skyward Recovery for Xiaomi MIX Fold 2 (`zizhan`, Cover Display Edition)
 
 [![Host tests](https://github.com/shawude/skyward-mix-fold-2-zizhan/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/shawude/skyward-mix-fold-2-zizhan/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/shawude/skyward-mix-fold-2-zizhan?include_prereleases&label=release)](https://github.com/shawude/skyward-mix-fold-2-zizhan/releases)
-[![License](https://img.shields.io/badge/license-AGPL--3.0--or--later-blue)](LICENSE)
+[![License](https://img.shields.io/badge/license-AGPL--3.0--or--later-blue.svg)](LICENSE)
 
-基于 [Skyward 0.6.1](https://github.com/kirklin/skyward) 的非官方适配。保持手机折叠，即可在外屏完成触控操作、挂载内部存储和重启系统。内屏损坏的设备也可以使用。
+**English** | [简体中文](README.zh-CN.md)
 
-**[下载镜像和校验文件](https://github.com/shawude/skyward-mix-fold-2-zizhan/releases/tag/v0.6.1-zizhan.1)** · [安装与回退](docs/usage.md) · [自行构建](docs/build.md) · [真机验证](docs/validation.md)
+Unofficial [Skyward 0.6.1](https://github.com/kirklin/skyward) recovery port tailored for the **Xiaomi MIX Fold 2 (`zizhan`)** running China MIUI 13 (`V13.1.6.0.SLRCNXM`, Android 12). It locks output and touch input to the cover display so you can operate Recovery, decrypt/mount internal storage, and reboot back to MIUI while the device stays folded—even on units with a damaged inner screen.
+
+[Download Release](https://github.com/shawude/skyward-mix-fold-2-zizhan/releases/tag/v0.6.1-zizhan.1) · [Usage & Rollback (中文)](docs/usage.md) · [Build from Source (中文)](docs/build.md) · [Validation Report (中文)](docs/validation.md) · [Porting Notes (中文)](docs/port.md) · [Changelog (中文)](CHANGELOG.md)
 
 > [!IMPORTANT]
-> 仅在国行小米 MIX Fold 2（`zizhan`）的 MIUI `V13.1.6.0.SLRCNXM` 上完成验证。请先核对机型、系统版本和当前槽位，并保存原厂 Recovery。本镜像不含内核，不能用 `fastboot boot` 临时启动。
+> - Validated **only** on China-region Xiaomi MIX Fold 2 (`22061218C` / `zizhan`) running MIUI `V13.1.6.0.SLRCNXM` (Android 12, active slot `A`).
+> - Always verify your device codename, firmware version, and active slot, and back up your stock `recovery` partition before flashing.
+> - This image contains **no kernel** and **cannot** be live-booted with `fastboot boot`. Never flash it to `boot`, `vendor_boot`, or `vbmeta`.
 
-## 兼容范围
+## Compatibility & Feature Status
 
-| 项目 | 本版配置 |
+| Item | Specification / Status |
 | --- | --- |
-| 机型 | Xiaomi MIX Fold 2 · 22061218C · `zizhan` |
-| 系统 | MIUI 13.1.6.0 中国版 · Android 12（API 31） |
-| 显示 | 1080 × 2520 · 60 Hz · 440 dpi · 仅外屏 |
-| 分区 | 独立 A/B Recovery · 100 MiB · 镜像头 v4 |
-| 已验证 | A 槽启动、触控、息屏唤醒、`/data` 和 `/sdcard` 挂载、返回 MIUI |
-| 限制 | 不切换内外屏，关闭触摸振动。其他固件、其他锁屏配置、OTA 和双系统未验证 |
+| **Device** | Xiaomi MIX Fold 2 (`22061218C`, codename `zizhan`) |
+| **Target Firmware** | MIUI `V13.1.6.0.SLRCNXM` (China) · Android 12 (API 31) |
+| **Display** | Cover display only · `1080 × 2520` · `60 Hz` · `440 dpi` (`DSI-2` / `panel1-backlight`) |
+| **Partition & Image** | Dedicated A/B `recovery` · `100 MiB` (`104857600` bytes) · Android Boot Image Header v4 |
+| **Verified** | ✅ Slot A boot, cover touch input, screen-off wake, `/data` & `/sdcard` mount, reboot to MIUI |
+| **Untested** | ⚠️ Other firmware versions, other lock-screen types, slot B boot, OTA, custom ROM flashing, MTP/WLAN/backup/dual-boot |
+| **Unsupported** | ❌ Inner/cover display switching, touch haptics (disabled to avoid UI restarts on stock vibrator driver) |
 
-## 下载与使用
+## Quick Start
 
-1. 在 [Releases](https://github.com/shawude/skyward-mix-fold-2-zizhan/releases) 下载 `Skyward-0.6.1-zizhan-V13.1.6.0-outer.img` 和 `SHA256SUMS`。GitHub 自动生成的 Source code 压缩包仅供开发使用。
-2. 核对 [SHA-256](checksums/SHA256SUMS)，按照[安装前检查](docs/usage.md#安装前检查)确认目标分区。不要写入 `boot`、`vendor_boot` 或 `vbmeta`。
-3. 已安装时，在获授权的电脑上执行 `adb reboot recovery`。访问内部存储请进入「解密」，「挂载」页管理的是动态分区。
+1. **Download & Verify**
+   - Download `Skyward-0.6.1-zizhan-V13.1.6.0-outer.img` and `SHA256SUMS` from [Releases](https://github.com/shawude/skyward-mix-fold-2-zizhan/releases). GitHub auto-generated `Source code` archives are for development only.
+   - Verify the image digest against [checksums/SHA256SUMS](checksums/SHA256SUMS).
+2. **Pre-Flight Check & Install**
+   - Follow [Pre-Installation Checks](docs/usage.md#2-安装前核验) to confirm bootloader unlock status, firmware version, active slot, and partition size.
+   - Flash **only** to the matching `recovery` slot (see [Fastboot Installation](docs/usage.md#3-通过-fastboot-安装)).
+3. **Boot & Basic Operations**
+   - Keep the phone folded and run `adb reboot recovery` from an authorized host.
+   - To access internal storage, use **Decrypt (解密)**; the **Mount (挂载)** page manages dynamic partitions inside `super`.
+   - The cover display turns off automatically after **120 seconds** of inactivity—press the power button once to wake it.
+   - Recovery ADB is disabled by default on first boot; MTP is controlled independently in Settings.
 
-空闲 120 秒后外屏会自动熄灭，短按一次电源键可以唤醒。若仍黑屏、触摸无响应或存储打不开，请先看[常见问题](docs/usage.md#常见问题)，不要盲点或格式化。
+If the screen stays black, touch does not respond, or storage fails to mount, consult [Troubleshooting](docs/usage.md#7-常见问题排查) before attempting any destructive actions.
 
-## 开发与验证
+## Documentation
 
-| 位置 | 内容 |
+Detailed guides are maintained in Simplified Chinese:
+
+| Document | Description |
 | --- | --- |
-| [devices/zizhan.toml](devices/zizhan.toml) | 本机的外屏、触控、驱动及固件配置 |
-| [crates/](crates/) | Rust 工作区，包括 Recovery、界面、硬件服务和打包工具 |
-| [scripts/](scripts/) | 准备本地资源、构建、校验镜像和运行测试 |
-| [checksums/](checksums/) | 发布镜像、字体和设备资源的 SHA-256 清单 |
-| [docs/](docs/) | [构建步骤](docs/build.md)、[使用与回退](docs/usage.md)、[验证记录](docs/validation.md)及[适配说明](docs/port.md) |
+| [docs/usage.md](docs/usage.md) | Pre-flight checks, Fastboot installation, daily usage, stock recovery rollback, Virtual A/B troubleshooting, and FAQ |
+| [docs/build.md](docs/build.md) | Reproducible Linux/WSL 2 build pipeline, local binary input preparation, image verification, host tests, and release assembly |
+| [docs/validation.md](docs/validation.md) | On-device verification report, image/ELF/AVB inspection results, host test counts, and read-only verification commands |
+| [docs/port.md](docs/port.md) | Technical porting notes: cover display & touch stack, Android 12 Binder/KeyMint/FBE adaptations, and third-party licensing |
+| [CHANGELOG.md](CHANGELOG.md) | Release history and notable changes |
 
-仓库保留上游组件测试所需的其他设备配置。此处只发布 `zizhan` 外屏版。原机备份、调试日志和单独提取的设备文件不进入 Git 历史。
+## Repository Layout
 
-## 来源与许可
+```text
+.
+├── checksums/          # SHA-256 manifests for release image, device inputs, and MiSans font
+├── crates/             # Upstream-aligned Rust workspace (recovery, UI, hardware services, packer)
+├── devices/            # Device profiles (upstream fixtures retained; zizhan.toml is the active target)
+├── docs/               # User, build, validation, and porting documentation
+├── resources/fonts/    # Bundled KirkMono font and OFL license
+├── scripts/            # Input preparation, build, image/ELF verification, and host test scripts
+└── .github/            # CI workflows and device-specific issue / PR templates
+```
 
-本项目基于 [kirklin/skyward](https://github.com/kirklin/skyward) 和 [qq631250005-oss 的 MIX Fold 2 适配](https://github.com/kirklin/skyward/pull/145)，按 [AGPL-3.0-or-later](LICENSE) 提供源码。设备固件、系统库和字体的来源与许可见[适配说明](docs/port.md#来源与许可)。
+> [!NOTE]
+> Other device TOML files under `devices/` are retained solely for upstream workspace tests; this repository only builds and releases the `zizhan` cover-display image. Personal device backups, raw logs, and extracted proprietary binaries are never committed to Git.
+
+## Credits & License
+
+- Built on [kirklin/skyward](https://github.com/kirklin/skyward) and [qq631250005-oss's MIX Fold 2 port (PR #145)](https://github.com/kirklin/skyward/pull/145).
+- Source code is licensed under [AGPL-3.0-or-later](LICENSE).
+- Provenance and licensing of third-party fonts, vendor firmware, kernel modules, and system libraries are documented in [docs/port.md](docs/port.md#4-上游来源与开源许可合规).
+
+## Disclaimer
+
+Flashing recovery images involves inherent risk. You are solely responsible for verifying compatibility, backing up stock partitions and user data, and any consequences of modifying your device.
