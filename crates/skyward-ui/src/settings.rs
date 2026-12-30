@@ -421,12 +421,13 @@ mod tests {
     }
 
     #[test]
-    fn adb_is_on_until_its_switch_is_turned_off_and_kept_so() {
-        assert!(State::default().adb && Settings::default().adb, "a recovery starts with adb on");
-        assert!(Kept::Nothing.adb(), "with no settings kept");
-        assert!(Kept::Unreadable.adb(), "and with none that could be read, when a computer may be the only way in");
+    fn adb_is_off_without_an_explicit_choice() {
+        assert!(!State::default().adb && !Settings::default().adb);
+        assert!(!Kept::Nothing.adb() && !Kept::Unreadable.adb());
         let earlier = Settings::read(r#"{ "file_transfer": false }"#).unwrap();
-        assert!(Kept::Held(Box::new(earlier)).adb(), "a file an earlier version wrote names no adb");
+        assert!(!Kept::Held(Box::new(earlier)).adb());
+        let on = Settings::of(&State { adb: true, ..State::default() });
+        assert!(Kept::Held(Box::new(Settings::read(&on.text()).unwrap())).adb());
 
         let off = Settings::of(&State { adb: false, ..State::default() });
         let json: serde_json::Value = serde_json::from_str(&off.text()).unwrap();

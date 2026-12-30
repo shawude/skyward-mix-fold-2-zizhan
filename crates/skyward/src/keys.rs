@@ -41,7 +41,9 @@ pub fn found(slot: skyward_vab::Slot, libraries: Option<&Path>) -> Result<Found>
         name(&unnamed)?;
         phone = read(slot, libraries)?;
     }
-    Ok(Found { described: phone.told_of(), steps: secure::steps(&phone) })
+    let ready = skyward_sys::prop("init.svc.hwservicemanager").as_deref() == Some("running")
+        && skyward_sys::prop("hwservicemanager.ready").as_deref() == Some("true");
+    Ok(Found { described: phone.told_of(), steps: secure::steps_with_directory(&phone, ready) })
 }
 
 /// The phone as the partitions of the slot's installed system describe it,

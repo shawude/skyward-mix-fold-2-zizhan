@@ -151,6 +151,66 @@ fn main() -> Result<()> {
                     kept.is_dir().then_some(kept)
                 }
             };
+            if described.device.codename == "zizhan" {
+                let stock_config = described.stock.as_ref().context("zizhan needs its stock image hash")?;
+                ensure!(hex::encode(Sha256::digest(read(&stock)?)) == stock_config.recovery,
+                        "zizhan: the recovery image is not from the configured MIUI build");
+                let rc = "init.recovery.qcom.rc";
+                let init = std::str::from_utf8(&rd.find(rc).context("missing QCOM recovery init")?.data)?;
+                let old = "/sys/class/backlight/panel0-backlight/brightness 200";
+                ensure!(init.matches(old).count() == 1, "unknown initial backlight setting");
+                let mut init = init.replace(old, "/sys/class/backlight/panel1-backlight/brightness 200");
+                // At early-boot ueventd is ready, the firmware fallback is enabled,
+                // and /vendor is still the recovery ramdisk. The display stack is
+                // already in vendor_boot. Touch must work even without super.
+                init.push_str("\non early-boot\n");
+                for (name, digest) in [
+                    ("xiaomi_touch", "47cfaf8c23073f80ccff6612b83b12658ba60ab41d4a4458e34a2672e88950ad"),
+                    ("fts_touch_spi_pri", "1190b2a0f8ed87d8f0d16e4cd3747d234e2a993b11013ef1eee3d86b9f2af722"),
+                    ("fts_touch_spi_sec", "cfb49b101977c78f590fb6f8f0b90cbec3c671bbddc80705fa4f5720ae6f65ae"),
+                ] {
+                    let data = std::fs::read(format!("resources/modules/zizhan/{name}.ko"))?;
+                    ensure!(hex::encode(Sha256::digest(&data)) == digest, "unexpected module {name}");
+                    let path = format!("vendor/lib/modules/{name}.ko");
+                    rd.add(&path, 0o644, data)?;
+                    init.push_str(&format!("    insmod /{path}\n"));
+                }
+                // MIUI recovery contains both service managers, but omits the
+                // binder mount and three libraries from this Android 12 build.
+                init.push_str(r#"
+on init
+    mkdir /dev/binderfs 0755 root root
+    mount binder binder /dev/binderfs stats=global
+    chmod 0755 /dev/binderfs
+    symlink /dev/binderfs/binder /dev/binder
+    symlink /dev/binderfs/hwbinder /dev/hwbinder
+    symlink /dev/binderfs/vndbinder /dev/vndbinder
+    chmod 0666 /dev/binderfs/binder
+    chmod 0666 /dev/binderfs/hwbinder
+    chmod 0666 /dev/binderfs/vndbinder
+
+on early-boot
+    start servicemanager
+    start hwservicemanager
+"#);
+                for (name, digest) in [
+                    ("android.hidl.token@1.0.so", "5ed020f74d0684afa7c0a3cb2915acfa8d769c198854622da1a55b2f7df7d8ad"),
+                    ("libbinder.so", "a8d3e64f55f4056761dca272387fbe7441532fe17abbeaae4a6d7d641cf9be4e"),
+                    ("libvintf.so", "3422e6c872f43742626314aed2c575a5c42387046a196c85c40a540c55fafb88"),
+                ] {
+                    let data = std::fs::read(format!("resources/lib64/zizhan/{name}"))?;
+                    ensure!(hex::encode(Sha256::digest(&data)) == digest, "unexpected MIUI library {name}");
+                    rd.add(&format!("system/lib64/{name}"), 0o644, data)?;
+                }
+                // The full Android system restarts most of userspace on a
+                // manager failure. No such classes run in this recovery.
+                for name in ["servicemanager", "hwservicemanager"] {
+                    let path = format!("system/etc/init/{name}.rc");
+                    let rc = format!("service {name} /system/bin/{name}\n    disabled\n    user system\n    group system readproc\n");
+                    rd.replace(&path, rc.into_bytes())?;
+                }
+                rd.replace(rc, init.into_bytes())?;
+            }
             rd.replace(paths::RECOVERY, read(&binary)?)?;
             // Install scripts look for the commands a stock recovery lacks
             // among its programs, and its unzip there too, a link to ziptool

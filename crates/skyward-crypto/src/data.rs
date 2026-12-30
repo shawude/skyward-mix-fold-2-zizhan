@@ -233,6 +233,27 @@ pub fn open_without_credential(keys: Option<&KeyMint>) -> Result<Opening> {
     let mut closed = Vec::new();
     let mut owner = Note::default();
     for user in open_users(service)? {
+        // Android 12 vold can provision a hardware-managed owner directory
+        // before a screen lock has ever been set. This path applies only to
+        // that explicit on-disk type and never retries a failed credential.
+        if user == OWNER && !blobs(user).try_exists()? {
+            let dir = Path::new(USER_KEYS).join("ce").join(user.to_string()).join("current");
+            let db = Path::new(crate::locksettings::DATABASE);
+            if dir.join("stretching").try_exists()?
+                && std::fs::read(dir.join("stretching"))? == b"nopassword"
+                && dir.join("keymaster_key_blob").try_exists()?
+                && crate::locksettings::current_protector(db, user)?.is_none()
+                && !Path::new("/data/system/gatekeeper.password.key").try_exists()?
+                && !Path::new("/data/system/gatekeeper.pattern.key").try_exists()?
+            {
+                let mode = std::fs::read_to_string(FILE_MODE)?;
+                let wrapped = crate::fscrypt::hardware_wrapped(mode.trim());
+                let raw = hardware_key(service, &dir, wrapped)?;
+                crate::fscrypt::add_key(Path::new(MOUNT), &raw, wrapped)?;
+                show_owner_storage()?;
+                continue;
+            }
+        }
         let protector = protector(user)?;
         match protector.lock {
             None => {

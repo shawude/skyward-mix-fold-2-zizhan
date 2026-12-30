@@ -108,8 +108,8 @@ impl Backlight {
         let dir = dirs
             .iter()
             .find(|d| d.file_name().and_then(|n| n.to_str()) == Some(named.as_str()))
-            .or_else(|| dirs.iter().find(|d| d.file_name().is_some_and(|n| n == "panel0-backlight")))
-            .or(dirs.first())
+            // Never light the inner display when the cover is explicitly named.
+            .or_else(|| if name.is_none() { dirs.first() } else { None })
             .ok_or_else(|| anyhow!("no backlight device"))?
             .clone();
         eprintln!("backlight {}", dir.display());

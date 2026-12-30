@@ -237,7 +237,13 @@ impl Inputs {
                 self.wakeful.add(dev.as_raw_fd())?;
                 self.panel = Some(Panel::new(path, dev)?);
                 for w in &self.touch_writes {
-                    fs::write(&w.path, &w.value).with_context(|| format!("write {} to {}", w.value, w.path))?;
+                    if let Err(e) = fs::write(&w.path, &w.value) {
+                        if self.wanted.as_deref() == Some("fts-sec") && w.path == "/sys/class/touch/touch_dev/enable_touch_raw" {
+                            eprintln!("optional touch setting {}: {e}", w.path);
+                            continue;
+                        }
+                        return Err(e).with_context(|| format!("write {} to {}", w.value, w.path));
+                    }
                     skyward_sys::kmsg(&format!("wrote {} to {} for the touchscreen", w.value, w.path))?;
                 }
             } else if keys {

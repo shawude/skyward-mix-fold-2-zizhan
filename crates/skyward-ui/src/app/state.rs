@@ -282,7 +282,7 @@ impl Default for State {
             vibrate: true,
             vibration: SLIDER_START,
             file_transfer: true,
-            adb: true,
+            adb: false,
             reboot: 0,
             wipe: [false; WIPES.len()],
             keep_backups: true,

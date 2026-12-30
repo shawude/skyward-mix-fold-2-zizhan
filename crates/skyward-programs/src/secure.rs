@@ -168,6 +168,12 @@ enum Ready {
 /// secure element service where that is what it goes through, and the
 /// weaver; and start the boot control.
 pub fn steps(phone: &Phone) -> Result<Vec<Step>> {
+    steps_with_directory(phone, false)
+}
+
+/// Some Android 12 recovery ramdisks already run their own hwservicemanager.
+/// Only use it if the property published by the running manager confirms it.
+pub fn steps_with_directory(phone: &Phone, manager_ready: bool) -> Result<Vec<Step>> {
     let mut out = Vec::new();
     let start = |out: &mut Vec<Step>, started: Started| out.push(Step::Start(Box::new(started)));
     if let Some(listeners) = named(phone, LISTENERS)? {
@@ -186,7 +192,7 @@ pub fn steps(phone: &Phone) -> Result<Vec<Step>> {
 
     let (credentials, credentials_kind) = offered(phone, CREDENTIALS).context("the phone describes no credential service")?;
     let (boot, boot_kind) = offered(phone, BOOT).context("the phone describes no boot control")?;
-    if credentials_kind == Kind::Hidl || boot_kind == Kind::Hidl {
+    if !manager_ready && (credentials_kind == Kind::Hidl || boot_kind == Kind::Hidl) {
         let directory = phone
             .programs
             .iter()

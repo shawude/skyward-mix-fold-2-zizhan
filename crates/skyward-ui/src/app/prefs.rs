@@ -465,7 +465,8 @@ mod tests {
     fn the_adb_switch_has_the_runtime_follow_it_and_leaves_file_transfer_alone() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Settings, W, H, PPD);
-        assert!(app.state.adb, "on until turned off");
+        assert!(!app.state.adb, "off until explicitly enabled");
+        app.state.adb = true;
         let (_, y) = spot(&mut app, &f, &i, Action::Toggle(Switch::Adb));
         if y > H as f32 * 0.9 {
             scroll_to(&mut app, &f, y - H as f32 * 0.8, 0);
@@ -491,6 +492,7 @@ mod tests {
             drawn.contains(&app.state.lang.pick(text).replace(' ', ""))
         };
         let mut app = App::new(Screen::Home, W, H, PPD);
+        app.state.adb = true;
         app.start_sideload();
         assert!(said(&app, texts::installing::TO_SIDELOAD), "from adb while adb is on");
         app.install(Event::Waiting, 0);

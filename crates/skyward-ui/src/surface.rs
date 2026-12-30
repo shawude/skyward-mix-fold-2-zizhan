@@ -14,6 +14,19 @@ pub trait Surface {
     fn settle(&mut self) -> Result<()>;
 }
 
+/// An explicitly configured cover must offer the exact cover mode. Some
+/// kernels enumerate only the surviving panel or reverse the connector IDs.
+#[cfg(any(target_os = "android", test))]
+fn panel_index(panels: &[(String, bool)], wanted: Option<&str>) -> Option<usize> {
+    if let Some(name) = wanted
+        && let Some(i) = panels.iter().position(|(id, fits)| id == name && *fits)
+    {
+        return Some(i);
+    }
+    panels.iter().position(|(_, fits)| *fits)
+        .or_else(|| (wanted.is_none() && !panels.is_empty()).then_some(0))
+}
+
 /// How Qualcomm's display driver drives a mode, from the text of the
 /// connector's mode_properties blob: key=value lines, a block per mode_name.
 #[cfg(any(target_os = "android", test))]
@@ -186,6 +199,21 @@ mod spr {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn zizhan_cover_only() {
+        let pick = |list: &[(&str, bool)]| {
+            let modes: Vec<_> = list.iter().map(|(n, fits)| (n.to_string(), *fits)).collect();
+            panel_index(&modes, Some("DSI-2"))
+        };
+        assert_eq!(pick(&[("DSI-1", false), ("DSI-2", true)]), Some(1));
+        assert_eq!(pick(&[("DSI-2", false), ("DSI-1", true)]), Some(1));
+        assert_eq!(pick(&[("DSI-1", true)]), Some(0));
+        assert_eq!(pick(&[("DSI-1", false)]), None);
+        assert_eq!(pick(&[("DSI-2", false)]), None);
+        assert_eq!(pick(&[]), None);
+        assert_eq!(pick(&[("DSI-1", true), ("DSI-2", true)]), Some(1));
+    }
 
     const ISHTAR: &str = "mode_name=1440x3200x60cmd\nbit_clk_rate=1360000000\ndsc_mode=1\ntopology=sde_dualpipe_dscmerge\n\
                           mode_name=1440x3200x120cmd\nsubmode_idx=1\ndsc_mode=1\ntopology=sde_dualpipe_dscmerge\n\
@@ -427,17 +455,28 @@ pub mod kms {
         Ok(out)
     }
 
-    /// The panel connector's CRTC, from the encoder driving it.
-    fn panel_crtc(card: &Card) -> Result<drm::control::crtc::Handle> {
+    /// Qualcomm sometimes leaves GETCRTC reporting another head's primary
+    /// buffer. Read the active plane routed to the selected cover CRTC.
+    fn panel_framebuffer(card: &Card) -> Result<framebuffer::Handle> {
         let res = card.resource_handles().context("read KMS resources")?;
+        let planes = card.plane_handles().context("list active planes")?;
         for &h in res.connectors() {
             let info = card.get_connector(h, false).context("read connector")?;
-            if is_panel(info.interface()) && info.state() == connector::State::Connected {
-                let encoder = info.current_encoder().ok_or_else(|| anyhow!("the panel has no encoder; is anything showing?"))?;
-                return card.get_encoder(encoder).context("read encoder")?.crtc().ok_or_else(|| anyhow!("the panel's encoder drives no CRTC"));
+            if !is_panel(info.interface()) || info.state() != connector::State::Connected {
+                continue;
+            }
+            let Some(encoder) = info.current_encoder() else { continue };
+            let Some(crtc) = card.get_encoder(encoder).context("read encoder")?.crtc() else { continue };
+            let Some(mode) = card.get_crtc(crtc)?.mode() else { continue };
+            if mode.size() != (1080, 2520) { continue; }
+            for &handle in &planes {
+                let plane = card.get_plane(handle)?;
+                if plane.crtc() == Some(crtc) && let Some(fb) = plane.framebuffer() {
+                    return Ok(fb);
+                }
             }
         }
-        Err(anyhow!("no connected built-in panel"))
+        Err(anyhow!("no active cover framebuffer"))
     }
 
     /// The framebuffer the panel scans out right now, as tightly packed RGBA
@@ -445,8 +484,7 @@ pub mod kms {
     /// client's framebuffer needs root.
     pub fn capture(path: &str) -> Result<Canvas> {
         let card = open_card(path)?;
-        let crtc = panel_crtc(&card)?;
-        let fb = card.get_crtc(crtc).context("read CRTC")?.framebuffer().ok_or_else(|| anyhow!("nothing is scanned out"))?;
+        let fb = panel_framebuffer(&card)?;
         let info = card.get_framebuffer(fb).context("read framebuffer")?;
         if info.bpp() != 32 {
             return Err(anyhow!("framebuffer has {} bits per pixel, not 32", info.bpp()));
@@ -528,42 +566,38 @@ pub mod kms {
             let card = open_card(path)?;
             let res = card.resource_handles().context("read KMS resources")?;
 
-            // A phone may have two built-in panels, as a foldable has an outer
-            // screen and an inner one; both answer connected, and the display
-            // driver lists them in an order of its own. The one the device
-            // description names is the one the pages are drawn on, then the one
-            // whose mode is the size it gives, and the first connected panel
-            // stands in for a phone that gives neither.
+            // An error on a damaged secondary connector must not hide the cover.
             let mut panels = Vec::new();
             for &h in res.connectors() {
-                let info = card.get_connector(h, true).context("read connector")?;
+                let info = match card.get_connector(h, true) {
+                    Ok(info) => info,
+                    Err(e) => {
+                        eprintln!("cannot read connector {h:?}: {e}");
+                        continue;
+                    }
+                };
                 if is_panel(info.interface()) && info.state() == connector::State::Connected {
                     panels.push(info);
                 }
             }
-            for info in &panels {
-                eprintln!("panel {} {:?} modes", panel_node_name(info), info.modes().len());
-            }
-            let index = panel_name
-                .and_then(|name| panels.iter().position(|p| panel_node_name(p) == name))
-                .or_else(|| match panel_size {
-                    Some((w, h)) => panels.iter().position(|p| p.modes().iter().any(|m| m.size() == (w as u16, h as u16))),
-                    None => None,
-                })
-                .unwrap_or(0);
-            let conn = panels.into_iter().nth(index).ok_or_else(|| anyhow!("no connected built-in panel"))?;
-            let preferred = conn
-                .modes()
-                .iter()
-                .find(|m| m.mode_type().contains(ModeTypeFlags::PREFERRED))
-                .ok_or_else(|| anyhow!("the panel reports no preferred mode"))?;
+            let fits = |m: &drm::control::Mode| panel_size.is_none_or(|(w, h)| m.size() == (w as u16, h as u16));
+            let candidates: Vec<_> = panels.iter().map(|p| (panel_node_name(p), p.modes().iter().any(fits))).collect();
+            eprintln!("panel candidates {candidates:?}, requested {panel_name:?} {panel_size:?}");
+            let index = panel_index(&candidates, panel_name).context("no connected panel offers the configured cover resolution")?;
+            let conn = panels.into_iter().nth(index).context("no connected built-in panel")?;
+            let preferred = conn.modes().iter()
+                .filter(|m| panel_name.is_none() || fits(m))
+                .max_by_key(|m| (m.mode_type().contains(ModeTypeFlags::PREFERRED), m.vrefresh() == 60))
+                .context("the selected panel has no usable mode")?;
             // The fastest refresh at the preferred size, the first listed among
             // equals: Android scrolls at it, and the 13 Ultra's touch reports
             // come at the same 120 Hz.
             let mode = *conn
                 .modes()
                 .iter()
-                .filter(|m| m.size() == preferred.size())
+                // Keep the cover at its boot mode. Avoid a second modeset
+                // after a touch-controller reset or wake on MIUI 13.
+                .filter(|m| m.size() == preferred.size() && (panel_name.is_none() || m.vrefresh() == preferred.vrefresh()))
                 .rev()
                 .max_by_key(|m| m.vrefresh())
                 .expect("the preferred mode itself has the preferred size");

@@ -160,7 +160,12 @@ fn describe_hardware(wanted: &[String]) -> Result<String> {
 /// need no bundle has none to open.
 pub fn libraries() -> Result<Option<PathBuf>> {
     let Some(version) = skyward_sys::prop(VENDOR_INTERFACE) else { return Ok(None) };
-    Ok(bundle(&format!("com.android.vndk.v{version}"))?.map(|at| at.join(BUNDLE_LIBS)))
+    // MIUI 13 ships the matching snapshot as "current", not "v31".
+    let mut vndk = bundle(&format!("com.android.vndk.v{version}"))?;
+    if vndk.is_none() && version == "31" {
+        vndk = bundle("com.android.vndk.current")?;
+    }
+    Ok(vndk.map(|at| at.join(BUNDLE_LIBS)))
 }
 
 /// Open the bundle of this name where it lies, and give where it is. A

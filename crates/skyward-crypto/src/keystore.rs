@@ -69,8 +69,16 @@ impl StoredKey {
         if version.trim() != VERSION {
             bail!("{} is written in layout {}, Skyward reads layout {VERSION}", dir.display(), version.trim());
         }
-        if dir.join(FN_STRETCHING).exists() {
-            bail!("{} was written by an Android too old for Skyward to read", dir.display());
+        // Android 12 vold records a redundant type field in layout 1.
+        // Accept only the exact pairings that its KeyStorage.cpp writes.
+        // Authentication, KeyMint calls and AEAD checks remain unchanged.
+        if dir.join(FN_STRETCHING).try_exists()? {
+            let hardware = dir.join(FN_KEY_BLOB).try_exists()?;
+            let marker = read(FN_STRETCHING)?;
+            match (marker.as_slice(), hardware) {
+                (b"nopassword", true) | (b"none", false) => {}
+                _ => bail!("{} uses a layout too old or inconsistent for Skyward to read", dir.display()),
+            }
         }
         let secdiscardable_hash = match dir.join(FN_SECDISCARDABLE).exists() {
             true => hash_with_prefix(SECDISCARDABLE_PREFIX, &read(FN_SECDISCARDABLE)?),
@@ -219,6 +227,23 @@ mod tests {
     fn a_wrapped_key_too_short_to_hold_anything_is_refused() {
         let s = stored(b"x", vec![0; 20]);
         assert!(s.unwrap(Unwrap::<NoService>::Secret(b"s")).is_err());
+    }
+
+    #[test]
+    fn android12_layout_markers_must_match_the_storage_type() {
+        let dir = tempdir("android12-marker");
+        fs::write(dir.join(FN_VERSION), "1").unwrap();
+        fs::write(dir.join(FN_ENCRYPTED_KEY), [0; 64]).unwrap();
+        fs::write(dir.join(FN_STRETCHING), "none").unwrap();
+        assert!(StoredKey::load(&dir).is_ok());
+        fs::write(dir.join(FN_STRETCHING), "nopassword").unwrap();
+        assert!(StoredKey::load(&dir).is_err());
+        fs::write(dir.join(FN_KEY_BLOB), [0; 64]).unwrap();
+        assert!(StoredKey::load(&dir).is_ok());
+        fs::write(dir.join(FN_STRETCHING), "none").unwrap();
+        assert!(StoredKey::load(&dir).is_err());
+        fs::write(dir.join(FN_STRETCHING), "other").unwrap();
+        assert!(StoredKey::load(&dir).is_err());
     }
 
     #[test]
