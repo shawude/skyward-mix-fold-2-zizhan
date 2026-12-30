@@ -88,4 +88,8 @@ python3 -m unittest discover -s scripts/tests -v
 bash scripts/test.sh
 ```
 
+## 发布维护
+
+常规发布只需上传已校验的镜像和 `SHA256SUMS`。网络不稳定时，仓库所有者可以把同一镜像的 gzip 文件按顺序切分到发布草稿，文件名为 `<镜像名>.gz.part-000`、`<镜像名>.gz.part-001` 等，再手动运行 [Assemble draft image](../.github/workflows/assemble.yml)。工作流逐段校验，并核对重组后 100 MiB 镜像与仓库记录的 SHA-256。它仅向草稿添加 `.verified` 候选文件。维护者复核后移除分段，恢复正式文件名，再发布。
+
 [返回首页](../README.md) · [使用与回退](usage.md) · [验证记录](validation.md)

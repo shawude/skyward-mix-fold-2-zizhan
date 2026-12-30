@@ -64,6 +64,17 @@ fastboot flash recovery_a Skyward-0.6.1-zizhan-V13.1.6.0-outer.img
 2. 进入引导加载程序的 Fastboot 模式，重复上面的设备、槽位和分区大小检查。
 3. 在备份目录执行 `fastboot flash recovery_a recovery_a.img`。确认写入成功后，执行 `fastboot reboot` 返回 MIUI。保持 B 槽不变。
 
+## 卡刷时显示「更新未写入完成」
+
+Skyward 会在写入动态分区前检查虚拟 A/B 更新记录。出现这个提示时，请先停止重复刷包。它说明上一次更新的状态尚未解决，无法据此判断刚选的压缩包是否损坏。
+
+1. 保持当前可用槽位，返回系统，等待启动完成后检查系统更新进度。若正在安装或合并，等待结束，不要手动中断。
+2. 如果重启后仍提示未完成，要分别核对系统更新引擎、快照状态和当前槽位。仅看到 Boot HAL 的合并状态为 `none`，还不足以确定没有未写完的快照。
+3. Android 12 的[启动清理逻辑](https://android.googlesource.com/platform/system/update_engine/+/android-12.0.0_r1/aosp/cleanup_previous_update_action.cc#297)会保留处于 `Initiated` 的更新。确认写入已中断、未开始合并并决定放弃这次更新后，优先使用系统更新器提供的取消功能。保留报错和状态记录供排查。
+4. 不要手动清空 `/metadata/ota`、强制合并、切换到未写完的槽位或格式化数据。再次尝试前核对 ROM 的前置固件和安装说明。完整 ROM 可能同时替换内核、Recovery 和底层固件。
+
+更多背景见 [Android 虚拟 A/B 文档](https://source.android.com/docs/core/ota/virtual_ab)。
+
 ## 常见问题
 
 | 现象 | 处理方式 |

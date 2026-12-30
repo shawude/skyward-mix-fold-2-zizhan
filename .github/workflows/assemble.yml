@@ -1,0 +1,58 @@
+name: Assemble draft image
+
+on:
+  workflow_dispatch:
+    inputs:
+      draft_id:
+        description: Numeric ID of the existing draft release
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  assemble:
+    if: github.ref == 'refs/heads/main' && github.actor == github.repository_owner
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Read pinned checksum
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Verify parts and upload a candidate to the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRAFT_ID: ${{ inputs.draft_id }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          [[ "$DRAFT_ID" =~ ^[0-9]+$ ]]
+          endpoint="repos/$GH_REPO/releases/$DRAFT_ID"
+          gh api "$endpoint" > "$RUNNER_TEMP/draft.json"
+          jq -e '.draft == true' "$RUNNER_TEMP/draft.json" >/dev/null
+          tag=$(jq -r '.tag_name' "$RUNNER_TEMP/draft.json")
+          [[ "$tag" =~ ^v[0-9.]+-zizhan[.][0-9]+$ ]]
+          read -r digest image < checksums/SHA256SUMS
+          [[ "$digest" =~ ^[a-f0-9]{64}$ && "$image" =~ ^Skyward-[a-zA-Z0-9.-]+\.img$ ]]
+          dir=$(mktemp -d)
+          jq -r --arg prefix "$image.gz.part-" '
+            .assets | map(select(.name | startswith($prefix))) | sort_by(.name)[] |
+            [.id,.name,.state,.digest] | @tsv' "$RUNNER_TEMP/draft.json" > "$dir/parts"
+          i=0
+          while read -r id name state sha; do
+            [[ "$name" == "$image.gz.part-$(printf %03d "$i")" && "$state" == uploaded ]]
+            [[ "$id" =~ ^[0-9]+$ && "$sha" =~ ^sha256:[a-f0-9]{64}$ ]]
+            gh api -H 'Accept: application/octet-stream' "repos/$GH_REPO/releases/assets/$id" > "$dir/part"
+            printf '%s  %s\n' "${sha#sha256:}" "$dir/part" | sha256sum -c -
+            cat "$dir/part" >> "$dir/image.gz"
+            i=$((i+1))
+          done < "$dir/parts"
+          (( i > 0 ))
+          gzip -dc "$dir/image.gz" | head -c 104857601 > "$dir/$image.verified"
+          test "$(stat -c%s "$dir/$image.verified")" = 104857600
+          printf '%s  %s\n' "$digest" "$dir/$image.verified" | sha256sum -c -
+          test "$(gh api "$endpoint" --jq .draft)" = true
+          gh release upload "$tag" "$dir/$image.verified" --repo "$GH_REPO"
