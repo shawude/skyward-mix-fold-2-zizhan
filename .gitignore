@@ -14,6 +14,7 @@
 /resources/modules/
 /resources/lib64/
 /resources/fonts/MiSansVF.ttf
+/resources/fonts/MiSansVF.ttf.*
 
 # Local environment, diagnostics and signing material
 /.venv/

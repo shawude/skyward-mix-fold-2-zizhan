@@ -7,3 +7,5 @@
 *.png binary
 *.jpg binary
 crates/skyward-programs/tests/loaded/program binary
+crates/skyward-programs/tests/described/** linguist-vendored
+crates/skyward-programs/tests/loaded/** linguist-vendored
