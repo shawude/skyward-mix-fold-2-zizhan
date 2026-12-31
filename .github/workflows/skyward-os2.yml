@@ -1,0 +1,87 @@
+name: Skyward OS2 ARM64
+on:
+  push:
+    branches: [android15-os2-zizhan]
+    paths:
+      - 'crates/**'
+      - 'devices/zizhan.toml'
+      - 'Cargo.*'
+      - '.github/workflows/skyward-os2.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: skyward-os2-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  RUSTUP_TOOLCHAIN: "1.100.0"
+  CARGO_INCREMENTAL: "0"
+jobs:
+  runtime:
+    if: github.actor == github.repository_owner
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Prepare pinned Rust and Android toolchains
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.100.0 --profile minimal --target aarch64-linux-android
+          ndk="$ANDROID_HOME/ndk/29.0.14206865"
+          if [[ ! -d "$ndk" ]]; then sdkmanager --install 'ndk;29.0.14206865' >/dev/null; fi
+          bin="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          test -x "$bin/aarch64-linux-android30-clang"
+          echo "CC_aarch64_linux_android=$bin/aarch64-linux-android30-clang" >> "$GITHUB_ENV"
+          echo "CXX_aarch64_linux_android=$bin/aarch64-linux-android30-clang++" >> "$GITHUB_ENV"
+          echo "CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$bin/aarch64-linux-android30-clang" >> "$GITHUB_ENV"
+          echo "AR_aarch64_linux_android=$bin/llvm-ar" >> "$GITHUB_ENV"
+          echo "RANLIB_aarch64_linux_android=$bin/llvm-ranlib" >> "$GITHUB_ENV"
+      - name: Compile Skyward for ARM64
+        run: |
+          set -euo pipefail
+          cargo build --locked --release --target aarch64-linux-android -p skyward
+          RUSTFLAGS='-C target-feature=+crt-static' cargo build --locked --release --target aarch64-linux-android -p skyward-system-init --target-dir target/system-init
+          mkdir dist
+          cp target/aarch64-linux-android/release/skyward dist/
+          cp target/system-init/aarch64-linux-android/release/system-init dist/
+          file dist/*
+          cd dist
+          sha256sum skyward system-init >SHA256SUMS
+          git rev-parse HEAD >SOURCE
+      - uses: actions/upload-artifact@v4
+        with:
+          name: skyward-os2-runtime
+          path: dist/
+          if-no-files-found: error
+          retention-days: 5
+  packer:
+    if: github.actor == github.repository_owner
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Compile Linux packer and run component tests
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends lz4
+          rustup toolchain install 1.100.0 --profile minimal
+          cargo build --locked --release -p skyward-pack
+          mkdir dist
+          cp target/release/skyward-pack dist/
+          (cd dist && sha256sum skyward-pack >SHA256SUMS && git rev-parse HEAD >SOURCE)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: skyward-os2-host
+          path: dist/
+          if-no-files-found: error
+          retention-days: 5
+      - name: Test runtime components on the host
+        run: |
+          bash scripts/fetch_font.sh
+          bash scripts/test.sh
+          cargo test --locked --target-dir target/tests -p skyward-install --lib

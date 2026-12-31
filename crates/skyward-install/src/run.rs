@@ -434,7 +434,7 @@ fn install<S>(ctx: &mut Context, mount: &Mount<S>, size: u64, file_name: Option<
     let package = package::identify(BufReader::with_capacity(1 << 16, file))?;
     let _ = kmsg(&format!("install: {}", describe(&package)));
     match package {
-        Package::Update(update) => update_system(ctx, mount, &update),
+        Package::Update(update) => update_system(ctx, mount, &update, size),
         // The system asks for packages that install themselves, as Android's
         // own recovery takes nothing else; an image needs someone to say
         // where it goes.
@@ -562,7 +562,7 @@ fn describe(package: &Package) -> String {
     }
 }
 
-fn update_system<S>(ctx: &mut Context, mount: &Mount<S>, update: &Update) -> Result<Done> {
+fn update_system<S>(ctx: &mut Context, mount: &Mount<S>, update: &Update, size: u64) -> Result<Done> {
     let slot = skyward_vab::current_slot()?.context("not an A/B phone")?;
     if let Err(refusal) = package::check(update, &phone(slot)?) {
         return Ok(Done::Decided(Outcome::Refused(refusal)));
@@ -587,6 +587,25 @@ fn update_system<S>(ctx: &mut Context, mount: &Mount<S>, update: &Update) -> Res
             Ok(Command::Cancel) | Err(_) => return Ok(Done::Decided(Outcome::Cancelled)),
             Ok(other) => bail!("an update waiting to be agreed to was told {other:?}"),
         }
+    }
+    // Mandatory for all A/B sources, including sideload, rescue and system
+    // requests. Do this after confirmation and before any write or detach.
+    if ctx.shared.cancelled() {
+        return Ok(Done::Decided(Outcome::Cancelled));
+    }
+    match verify_stock_update(ctx, size).context("小米 A/B 更新包验签失败，尚未写入分区")? {
+        Verdict::Signed => {}
+        Verdict::Unsigned => bail!("小米 A/B 更新包缺少整包签名，已在写入前停止。请使用小米官方完整更新包。"),
+        Verdict::Unverified => bail!("小米 A/B 更新包未通过原厂证书验证，已在写入前停止。请核对包来源和完整性。"),
+        Verdict::Stopped => return Ok(Done::Decided(Outcome::Cancelled)),
+    }
+    if ctx.shared.cancelled() {
+        return Ok(Done::Decided(Outcome::Cancelled));
+    }
+    // The confirmation and verification may have taken several minutes.
+    let state = skyward_vab::snapshot_state()?;
+    if state != SnapshotState::None {
+        return Ok(Done::Decided(Outcome::Refused(Refusal::Pending(state))));
     }
     ctx.send(Event::Installing { version });
     let kept = hold(ctx, slot)?;
@@ -1001,9 +1020,30 @@ fn run_script(ctx: &mut Context, size: u64) -> Result<Done> {
 fn verify_signature(ctx: &Context, size: u64) -> Result<Verdict> {
     let certificates = File::open(signature::CERTIFICATES).with_context(|| format!("open {}", signature::CERTIFICATES))?;
     let keys = signature::keys(BufReader::new(certificates)).with_context(|| format!("read {}", signature::CERTIFICATES))?;
+    verify_with_keys(ctx, size, &keys)
+}
+
+/// The unchanged Xiaomi recovery certificate archive from OS2.0.10.0.VLRCNXM.
+/// Parse the very same bytes we checked, never a second open of the path.
+fn verify_stock_update(ctx: &Context, size: u64) -> Result<Verdict> {
+    use sha2::{Digest, Sha256};
+    const STOCK_SHA256: &str = "1e706ea135c3428d20753a0c2a24916b7a3bb14eefdfb63d804b690a3703c32e";
+    let mut archive = Vec::new();
+    File::open(signature::CERTIFICATES)
+        .context("无法打开原厂 OTA 证书库")?
+        .take(1024 * 1024 + 1)
+        .read_to_end(&mut archive)
+        .context("无法读取原厂 OTA 证书库")?;
+    ensure!(format!("{:x}", Sha256::digest(&archive)) == STOCK_SHA256, "原厂 OTA 证书库摘要不匹配");
+    let keys = signature::keys(io::Cursor::new(archive)).context("无法解析原厂 OTA 证书")?;
+    ensure!(keys.len() == 1, "原厂 OTA 证书数量不符");
+    verify_with_keys(ctx, size, &keys)
+}
+
+fn verify_with_keys(ctx: &Context, size: u64, keys: &[signature::Key]) -> Result<Verdict> {
     let package = File::open(fuse::PACKAGE).context("open the package")?;
     let mut told: Option<Instant> = None;
-    let verdict = signature::verify(package, size, &keys, |done, total| {
+    let verdict = signature::verify(package, size, keys, |done, total| {
         if done == total || told.is_none_or(|t| t.elapsed() >= PROGRESS_EVERY) {
             ctx.send(Event::Progress(Stage::Signature { done, total }));
             told = Some(Instant::now());

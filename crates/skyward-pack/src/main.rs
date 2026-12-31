@@ -154,20 +154,21 @@ fn main() -> Result<()> {
             if described.device.codename == "zizhan" {
                 let stock_config = described.stock.as_ref().context("zizhan needs its stock image hash")?;
                 ensure!(hex::encode(Sha256::digest(read(&stock)?)) == stock_config.recovery,
-                        "zizhan: the recovery image is not from the configured MIUI build");
+                        "zizhan: the recovery image is not from the configured HyperOS build");
                 let rc = "init.recovery.qcom.rc";
                 let init = std::str::from_utf8(&rd.find(rc).context("missing QCOM recovery init")?.data)?;
                 let old = "/sys/class/backlight/panel0-backlight/brightness 200";
                 ensure!(init.matches(old).count() == 1, "unknown initial backlight setting");
-                let mut init = init.replace(old, "/sys/class/backlight/panel1-backlight/brightness 200");
+                let mut init = init.replace(&format!("write {old}")[..],
+                    "wait /sys/class/backlight/panel1-backlight/brightness 3\n    write /sys/class/backlight/panel1-backlight/brightness 200");
                 // At early-boot ueventd is ready, the firmware fallback is enabled,
                 // and /vendor is still the recovery ramdisk. The display stack is
                 // already in vendor_boot. Touch must work even without super.
                 init.push_str("\non early-boot\n");
                 for (name, digest) in [
-                    ("xiaomi_touch", "47cfaf8c23073f80ccff6612b83b12658ba60ab41d4a4458e34a2672e88950ad"),
-                    ("fts_touch_spi_pri", "1190b2a0f8ed87d8f0d16e4cd3747d234e2a993b11013ef1eee3d86b9f2af722"),
-                    ("fts_touch_spi_sec", "cfb49b101977c78f590fb6f8f0b90cbec3c671bbddc80705fa4f5720ae6f65ae"),
+                    ("xiaomi_touch", "5d5c0cb47bdd0d4711a2c53faf7741f3397d4e3387f6fc6ca8212667c8db2384"),
+                    ("fts_touch_spi_pri", "a4669092bff667dee6af4fb189fe0ada64015222b0f805ec2cfc4a4507f7dfca"),
+                    ("fts_touch_spi_sec", "ecd0a9b79a0b70c5df87031f6023df128b2695678dcdbfa625c0e9c4b7e96200"),
                 ] {
                     let data = std::fs::read(format!("resources/modules/zizhan/{name}.ko"))?;
                     ensure!(hex::encode(Sha256::digest(&data)) == digest, "unexpected module {name}");
@@ -175,8 +176,8 @@ fn main() -> Result<()> {
                     rd.add(&path, 0o644, data)?;
                     init.push_str(&format!("    insmod /{path}\n"));
                 }
-                // MIUI recovery contains both service managers, but omits the
-                // binder mount and three libraries from this Android 12 build.
+                // OS2 retains an SDK 31 recovery but omits its Binder service
+                // managers. Pin the minimal compatible additions separately.
                 init.push_str(r#"
 on init
     mkdir /dev/binderfs 0755 root root
@@ -202,12 +203,24 @@ on early-boot
                     ensure!(hex::encode(Sha256::digest(&data)) == digest, "unexpected MIUI library {name}");
                     rd.add(&format!("system/lib64/{name}"), 0o644, data)?;
                 }
+                for (path, mode, digest) in [
+                    ("system/bin/servicemanager", 0o755, "99cd9a06d0d30f66cf8531bac362e9252fb34ae19e21c14aec2bbaaf7f5a7a95"),
+                    ("system/bin/hwservicemanager", 0o755, "34b3a26693eb22a7a476c6617e523ae462c82b29f4d9964b1574b612ae4844c4"),
+                    ("system/etc/selinux/plat_service_contexts", 0o644, "4ed5f71c0afd37afb5b58aa9a2b07601ce6fcb13c5654d21f1a7173354dc8e1d"),
+                    ("system/etc/selinux/plat_hwservice_contexts", 0o644, "5d7138ca8e27b6fbcbfb29516ad9b65e6814d02e4cfb9872d30d732bd127b554"),
+                    ("system/etc/vintf/manifest.xml", 0o644, "082eba81222c35934f8c93398aed389568d7bacadbe36f79110c154310c48613"),
+                    ("system/etc/vintf/manifest/android.system.keystore2-service.xml", 0o644, "edc64051ccd295c0b29fadcf087b6869c8c310657e725868866a424dad679199"),
+                ] {
+                    let data = std::fs::read(format!("resources/compat/zizhan/{path}"))?;
+                    ensure!(hex::encode(Sha256::digest(&data)) == digest, "unexpected SDK 31 input {path}");
+                    rd.add(path, mode, data)?;
+                }
                 // The full Android system restarts most of userspace on a
                 // manager failure. No such classes run in this recovery.
                 for name in ["servicemanager", "hwservicemanager"] {
                     let path = format!("system/etc/init/{name}.rc");
                     let rc = format!("service {name} /system/bin/{name}\n    disabled\n    user system\n    group system readproc\n");
-                    rd.replace(&path, rc.into_bytes())?;
+                    rd.add(&path, 0o644, rc.into_bytes())?;
                 }
                 rd.replace(rc, init.into_bytes())?;
             }
@@ -242,19 +255,8 @@ on early-boot
                     rd.add(&format!("{}/{name}", paths::FIRMWARE_FOLDER), 0o644, read(&path)?)?;
                 }
             }
-            // On an unlocked device adbd keeps root when ro.secure is 0 and
-            // lets any computer in without authorization when ro.adb.secure is
-            // 0; init lets a later line of a property file override an earlier
-            // one. update_engine refuses a package built before the recovery
-            // itself unless both of the last two are set; the recovery checks
-            // packages against the installed system instead.
-            let stock_props = &rd
-                .find(paths::PROP_DEFAULT)
-                .with_context(|| format!("{} is not in the ramdisk", paths::PROP_DEFAULT))?
-                .data;
-            let mut props = without(stock_props, &BUILD_VERSION);
-            props.extend_from_slice(b"\nro.secure=0\nro.adb.secure=0\nro.debuggable=1\nro.ota.allow_downgrade=true\n");
-            rd.replace(paths::PROP_DEFAULT, props)?;
+            // Keep factory security, debug and anti-downgrade properties intact.
+            ensure!(rd.find(paths::PROP_DEFAULT).is_some(), "missing factory properties");
             img.ramdisk = rd.encode()?;
             let bytes = img.to_bytes()?;
             // The bootloader holds the rollback index of each partition

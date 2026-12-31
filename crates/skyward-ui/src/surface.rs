@@ -587,20 +587,26 @@ pub mod kms {
             let conn = panels.into_iter().nth(index).context("no connected built-in panel")?;
             let preferred = conn.modes().iter()
                 .filter(|m| panel_name.is_none() || fits(m))
-                .max_by_key(|m| (m.mode_type().contains(ModeTypeFlags::PREFERRED), m.vrefresh() == 60))
+                .max_by_key(|m| {
+                    let preferred = m.mode_type().contains(ModeTypeFlags::PREFERRED);
+                    let pixels = u64::from(m.hsync().2) * u64::from(m.vsync().2);
+                    let rate = if m.vrefresh() == 0 && pixels > 0 {
+                        u64::from(m.clock()) * 1_000_000 / pixels
+                    } else {
+                        u64::from(m.vrefresh()) * 1000
+                    };
+                    let sixty = rate.abs_diff(60_000) <= 1_000;
+                    if panel_name.is_some() { (sixty, preferred) } else { (preferred, sixty) }
+                })
                 .context("the selected panel has no usable mode")?;
-            // The fastest refresh at the preferred size, the first listed among
-            // equals: Android scrolls at it, and the 13 Ultra's touch reports
-            // come at the same 120 Hz.
-            let mode = *conn
-                .modes()
-                .iter()
-                // Keep the cover at its boot mode. Avoid a second modeset
-                // after a touch-controller reset or wake on MIUI 13.
-                .filter(|m| m.size() == preferred.size() && (panel_name.is_none() || m.vrefresh() == preferred.vrefresh()))
-                .rev()
-                .max_by_key(|m| m.vrefresh())
-                .expect("the preferred mode itself has the preferred size");
+            // A zero vrefresh can describe several timings. Preserve the
+            // exact cover mode selected above, including its pixel clock.
+            let mode = if panel_name.is_some() {
+                *preferred
+            } else {
+                *conn.modes().iter().filter(|m| m.size() == preferred.size())
+                    .rev().max_by_key(|m| m.vrefresh()).expect("preferred size")
+            };
             let (w, h) = (mode.size().0 as u32, mode.size().1 as u32);
 
             // The CRTC already driving the panel, or the first one an
