@@ -1,57 +1,58 @@
 #!/usr/bin/env bash
-# Build and validate on the host. No USB, ADB or Fastboot commands run here.
+# OS2 branch. All compilation happens on GitHub-hosted Linux runners.
+# This offline step consumes checked artifacts, factory files and a local key.
 set -euo pipefail
-if (( $# < 1 || $# > 2 )); then
-    echo "Usage: $0 ORIGINAL_RECOVERY.img [OUTPUT.img]" >&2
+umask 077
+if (( $# != 4 )); then
+    echo "Usage: $0 STOCK_RECOVERY CLOUD_INPUT SIGNING_KEY NEW_OUTPUT_DIR" >&2
     exit 2
 fi
 stock=$(realpath -e -- "$1")
+cloud=$(realpath -e -- "$2")
+key=$(realpath -e -- "$3")
+dest=$(realpath -m -- "$4")
+[[ -f "$stock" && -d "$cloud" && -f "$key" && ! -e "$dest" ]]
 root=$(cd "$(dirname "$0")/.." && pwd)
-out=$(realpath -m -- "${2:-$root/out/Skyward-0.6.1-zizhan-V13.1.6.0-outer.img}")
-[[ -f $stock && ! -e $out ]] || { echo "Need a regular stock image and a new output path" >&2; exit 1; }
 cd "$root"
-command -v lz4 >/dev/null || { echo "Install the lz4 CLI" >&2; exit 1; }
-python3 -c 'import lz4.block, elftools'
-python3 - "$stock" <<'PY'
-from pathlib import Path
-import sys
-sys.path.insert(0, 'scripts')
-from verify_image import image_info
-image_info(Path(sys.argv[1]), True)
-from prepare_inputs import INPUTS
-folder = Path("resources/firmware/zizhan")
-expected = {Path(p) for p in INPUTS if Path(p).parent == folder}
-if set(folder.iterdir()) != expected or any(f.is_symlink() or not f.is_file() for f in expected):
-    sys.exit("Unexpected or missing firmware files in " + str(folder))
-PY
-sha256sum --strict -c checksums/inputs.sha256
-sha256sum --strict -c checksums/font.sha256
-ndk="${ANDROID_NDK_HOME:?Set ANDROID_NDK_HOME to NDK r29}"
-grep -Eq '^Pkg.Revision[[:space:]]*=[[:space:]]*29\.' "$ndk/source.properties" || { echo 'NDK r29 required' >&2; exit 1; }
-bin="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin"
-export CC_aarch64_linux_android="$bin/aarch64-linux-android30-clang"
-export CXX_aarch64_linux_android="$bin/aarch64-linux-android30-clang++"
-export AR_aarch64_linux_android="$bin/llvm-ar"
-export RANLIB_aarch64_linux_android="$bin/llvm-ranlib"
-export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$CC_aarch64_linux_android"
-export CARGO_TARGET_AARCH64_LINUX_ANDROID_AR="$AR_aarch64_linux_android"
-export RUSTUP_TOOLCHAIN=1.100.0
-unset RUSTFLAGS CARGO_ENCODED_RUSTFLAGS
-rustc --version | grep -F 'rustc 1.100.0 '
-cargo build --locked --release --target-dir target --target aarch64-linux-android -p skyward
-RUSTFLAGS='-C target-feature=+crt-static' cargo build --locked --release \
-    --target aarch64-linux-android -p skyward-system-init --target-dir target/system-init
-cargo build --locked --release -p skyward-pack --target-dir target/host
-mkdir -p -- "$(dirname "$out")"
-tmp=$(mktemp "$out.XXXXXXXX")
-trap 'rm -f -- "$tmp"' EXIT
-target/host/release/skyward-pack recovery --stock "$stock" \
-    --binary target/aarch64-linux-android/release/skyward \
-    --system-init target/system-init/aarch64-linux-android/release/system-init \
+sha256sum -c checksums/inputs.sha256
+sha256sum -c checksums/font.sha256
+echo "1148eef77950168a8aae6ff7e7c9ba53b8703527bb557d156da1ce2096760752  $stock" |sha256sum -c -
+[[ "$(cat "$cloud/runtime/SOURCE")" == "$(cat "$cloud/host/SOURCE")" ]]
+[[ "$(cat "$cloud/runtime/SOURCE")" == 'faa9c8e5b885dbdb1d793fe056335a110337bdc9' ]]
+(cd "$cloud" && sha256sum -c "$root/checksums/cloud.sha256")
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+install -m 0700 "$cloud/host/skyward-pack" "$work/skyward-pack"
+"$work/skyward-pack" recovery --stock "$stock" \
+    --binary "$cloud/runtime/skyward" --system-init "$cloud/runtime/system-init" \
     --config devices/zizhan.toml --font resources/fonts/MiSansVF.ttf \
     --mono resources/fonts/KirkMono-Regular.ttf --mono-license resources/fonts/KirkMono-OFL.txt \
-    --out "$tmp"
-python3 scripts/verify_image.py "$tmp" "$stock"
-chmod 0644 "$tmp"
-ln -- "$tmp" "$out"
-sha256sum "$out"
+    --out "$work/staged.img"
+python3 - "$work" <<'PY'
+import struct
+import sys
+from pathlib import Path
+p = Path(sys.argv[1])
+data = (p / "staged.img").read_bytes()
+if len(data) != 104857600 or data[-64:-60] != b"AVBf" or data[:8] != b"ANDROID!":
+    raise ValueError("invalid recovery partition")
+size = struct.unpack_from(">Q", data, len(data)-52)[0]
+ramdisk = struct.unpack_from("<I", data, 12)[0]
+if size != 4096 + (ramdisk + 4095) // 4096 * 4096:
+    raise ValueError("unexpected ramdisk size")
+(p / "recovery.img").write_bytes(data[:size])
+PY
+(
+    cd "$work"
+    openssl pkey -in "$key" -pubout -out avb.pub.pem
+    avbtool add_hash_footer --image recovery.img --partition_name recovery \
+        --partition_size 104857600 --algorithm SHA256_RSA4096 --key "$key" \
+        --hash_algorithm sha256 --salt "$(sha256sum recovery.img |cut -d' ' -f1)" \
+        --rollback_index 1 --rollback_index_location 0
+    avbtool verify_image --image recovery.img --key avb.pub.pem
+)
+python3 scripts/verify_image.py "$work/recovery.img" "$stock"
+mkdir -p -- "$(dirname "$dest")"
+mkdir -- "$dest"
+install -m 0644 "$work/recovery.img" "$work/avb.pub.pem" "$dest/"
+(cd "$dest" && sha256sum recovery.img avb.pub.pem > SHA256SUMS)

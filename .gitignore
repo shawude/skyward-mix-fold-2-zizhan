@@ -33,3 +33,8 @@ keystore.properties
 /.vscode/
 .DS_Store
 Thumbs.db
+
+# OS2 compatibility files, retrieved artifacts and signed images
+/resources/compat/
+/cloud-input/
+*.img

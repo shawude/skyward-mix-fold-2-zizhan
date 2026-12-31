@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""从本地 Skyward 镜像或已解包的 MIUI 分区准备 zizhan 构建资源。"""
+"""从本地 Skyward 镜像或已核对的 HyperOS 和 SDK 31 兼容资源准备 zizhan 构建资源。"""
 
 import argparse
 import hashlib
@@ -27,6 +27,20 @@ INPUTS = {
     f"resources/{group}/zizhan/{name}": (f"{image}/{name}", f"{partition}/{name}")
     for group, image, partition, names in GROUPS for name in names
 }
+
+
+COMPAT = (
+    "system/bin/servicemanager",
+    "system/bin/hwservicemanager",
+    "system/etc/selinux/plat_service_contexts",
+    "system/etc/selinux/plat_hwservice_contexts",
+    "system/etc/vintf/manifest.xml",
+    "system/etc/vintf/manifest/android.system.keystore2-service.xml",
+)
+INPUTS.update({
+    "resources/compat/zizhan/" + name: (name, "compat/" + name)
+    for name in COMPAT
+})
 
 
 def local(root, relative):
@@ -94,14 +108,10 @@ def prepare(root, *, image=None, partitions=None):
 
 
 def main():
-    if sys.platform == "win32":
-        for stream in (sys.stdout, sys.stderr):
-            if hasattr(stream, "reconfigure") and not stream.isatty():
-                stream.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(description=__doc__)
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--image", type=Path, help="已下载的 Skyward .img，包含 MiSans 字体")
-    source.add_argument("--partitions", type=Path, help="含 system、vendor、vendor_dlkm 的目录，不含字体")
+    source.add_argument("--partitions", type=Path, help="含 system、vendor、vendor_dlkm 和 compat 的目录，不含字体")
     args = parser.parse_args()
     try:
         total, added = prepare(ROOT, image=args.image, partitions=args.partitions)

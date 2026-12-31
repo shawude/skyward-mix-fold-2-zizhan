@@ -1,3 +1,5 @@
+> **Android 12 archive.** These notes only apply to MIUI 13. For this branch, see [Android 15](android15.md).
+
 # 安装、使用与回退指南
 
 [首页（English）](../README.md) · [首页（简体中文）](../README.zh-CN.md) · [源码构建](build.md) · [真机验证](validation.md) · [适配说明](port.md)

@@ -31,11 +31,11 @@ class PrepareInputsTests(unittest.TestCase):
         return inputs.prepare(self.root, partitions=self.rom)
 
     def test_both_system_layouts_and_repeated_runs(self):
-        self.assertEqual(self.prepare(), (10, 10))
+        self.assertEqual(self.prepare(), (len(inputs.INPUTS), len(inputs.INPUTS)))
         inner = self.rom / "system/system"
         inner.mkdir()
         (self.rom / "system/lib64").rename(inner / "lib64")
-        self.assertEqual(self.prepare(), (10, 0))
+        self.assertEqual(self.prepare(), (len(inputs.INPUTS), 0))
         self.assertFalse((self.root / inputs.FONT).exists())
 
     def test_rejects_bad_manifests_before_writing(self):

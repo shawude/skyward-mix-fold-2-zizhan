@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""只读校验 MIX Fold 2 (zizhan) MIUI V13.1.6.0.SLRCNXM 的 Skyward Recovery。
+"""只读校验 MIX Fold 2 (zizhan) HYPEROS OS2.0.10.0.VLRCNXM 的 Skyward Recovery。
 
 运行 python3 scripts/verify_image.py Skyward.img stock.img
 环境为 Python 3.9+、lz4 和 pyelftools。Python 3.9/3.10 还需 tomli。
@@ -32,19 +32,19 @@ except ImportError:
         sys.exit("缺少依赖，请运行 python -m pip install tomli")
 
 
-MIUI = "V13.1.6.0.SLRCNXM"
-STOCK = "0fe7dcebcef1c0ec11bb6efccaed192fb0f67acede21ddbc32c989741149e1da"
+HYPEROS = "OS2.0.10.0.VLRCNXM"
+STOCK = "1148eef77950168a8aae6ff7e7c9ba53b8703527bb557d156da1ce2096760752"
 FIRMWARE = {
     "st_fts_l18.ubin": "8dab076cd3083a5e5591183ef07b488b5531e1444022cce89e2e8a60a08aab2e",
-    "st_fts_l18_sec.ftb": "5619533b21ab1fd36b0b1995f738742f5e972a0a1290bf52609bb23e8bb4c7d6",
+    "st_fts_l18_sec.ftb": "13bf3f637c30b9193850f72887db0818b90dddef06cb4b40f77daa2b0e1c5b2d",
     "stm_fts_production_limits_pri.csv": "a813e87ccb86c263daa8e371f7e8756060a68a25bb261a16fa7256a2e2521778",
     "stm_fts_production_limits_sec.csv": "870a609f9afc992ecddc737348922d5b526562a2be91c7b407c06c4cbc80e48a",
 }
 # 按 init 的加载顺序列出 vendor_dlkm 中的原厂文件。
 DRIVERS = {
-    "xiaomi_touch": "47cfaf8c23073f80ccff6612b83b12658ba60ab41d4a4458e34a2672e88950ad",
-    "fts_touch_spi_pri": "1190b2a0f8ed87d8f0d16e4cd3747d234e2a993b11013ef1eee3d86b9f2af722",
-    "fts_touch_spi_sec": "cfb49b101977c78f590fb6f8f0b90cbec3c671bbddc80705fa4f5720ae6f65ae",
+    "xiaomi_touch": "5d5c0cb47bdd0d4711a2c53faf7741f3397d4e3387f6fc6ca8212667c8db2384",
+    "fts_touch_spi_pri": "a4669092bff667dee6af4fb189fe0ada64015222b0f805ec2cfc4a4507f7dfca",
+    "fts_touch_spi_sec": "ecd0a9b79a0b70c5df87031f6023df128b2695678dcdbfa625c0e9c4b7e96200",
 }
 PAGE = 4096
 SIZE = 100 * 1024 * 1024
@@ -79,7 +79,7 @@ def verify_avb(image, body_size, stock):
     check(vb[:4] == b"AVB0", "vbmeta 标识错误")
     auth, aux, signature = struct.unpack_from(">QQI", vb, 12)
     check(auth + aux + 256 == size and auth % 64 == aux % 64 == 0, "vbmeta 分块无效")
-    check((signature == 1 and auth > 0) if stock else (signature == 0 and auth == 0),
+    check((signature == 1 and auth > 0) if stock else (signature == 2 and auth > 0),
           "AVB 算法与预期不符")
     first, length, rollback, flags, location = struct.unpack_from(">QQQII", vb, 96)
     check(flags == 0 and location == 0, "AVB flags 或 rollback index location 不符")
@@ -197,13 +197,13 @@ def image_info(path, stock):
     check(len(image) == SIZE, "读取时镜像大小发生变化")
     total = sha(image)
     if stock:
-        check(total == STOCK, f"原厂 recovery 与 {MIUI} 的参考 SHA-256 不符")
+        check(total == STOCK, f"原厂 recovery 与 {HYPEROS} 的参考 SHA-256 不符")
     kernel, length, _, header = struct.unpack_from("<4I", image, 8)
     version, = struct.unpack_from("<I", image, 40)
     sigsize, = struct.unpack_from("<I", image, 1580)
     check(image[:8] == b"ANDROID!" and version == 4 and header == 1584, "Android v4 镜像头无效")
     check(kernel == 0 and 0 < length < SIZE - PAGE, "必须是无内核的独立 recovery")
-    check(sigsize == (4096 if stock else 0), "v4 boot signature 长度不符")
+    check(sigsize == 0, "v4 boot signature 长度不符")
     body = PAGE + align(length) + align(sigsize)
     check(body < SIZE and not any(image[PAGE + length:PAGE + align(length)]), "ramdisk 边界或补齐错误")
     rollback = verify_avb(image, body, stock)
@@ -256,7 +256,7 @@ def verify_build(entries):
         "display": {"width": 1080, "height": 2520, "density": 440,
                     "connector": "DSI-2", "backlight": "panel1-backlight"},
         "touch": {"name": "fts-sec"},
-        "stock": {"version": MIUI, "recovery": STOCK},
+        "stock": {"version": HYPEROS, "recovery": STOCK},
     }
     for section, pairs in expected.items():
         for key, value in pairs.items():
@@ -279,20 +279,32 @@ def verify_build(entries):
         check(sha(file(entries, src)) == expected_hashes[dest], f"设备文件不符 {src}")
     font_hash = manifest(ROOT / "checksums/font.sha256", {FONT})[FONT]
     check(sha(file(entries, "skyward/MiSansVF.ttf")) == font_hash, "字体摘要不符")
-    print(f"  zizhan  {MIUI}  DSI-2  panel1-backlight  fts-sec  4 份触控固件与 3 个原厂模块均一致")
+    print(f"  zizhan  {HYPEROS}  DSI-2  panel1-backlight  fts-sec  4 份触控固件与 3 个原厂模块均一致")
 
 
 def verify(candidate, stock):
     header, rollback, binary, original = image_info(stock, True)
     reference_fstab = file(original, "system/etc/recovery.fstab")
+    preserved = {name: file(original, name) for name in (
+        "prop.default", "system/etc/security/otacerts.zip", "system/bin/update_engine_sideload",
+        "system/etc/init/hw/init.rc", "system/bin/init"
+    )}
     del original
     built_header, built_index, built_binary, entries = image_info(candidate, False)
     check(header == built_header, "原厂固定镜像头字段发生变化")
     check(rollback == built_index, "rollback index 与原厂不同")
     check(binary != built_binary, "recovery 仍为原厂程序")
     check(reference_fstab == file(entries, "system/etc/recovery.fstab"), "原厂 recovery.fstab 发生变化")
+    for path, expected in preserved.items():
+        check(file(entries, path) == expected, f"原厂保护或启动文件发生变化 {path}")
+    check(sha(preserved["system/etc/security/otacerts.zip"]) ==
+          "1e706ea135c3428d20753a0c2a24916b7a3bb14eefdfb63d804b690a3703c32e", "OTA 证书异常")
+    for svc in ("servicemanager", "hwservicemanager"):
+        elf(entries, "system/bin/" + svc)
+        check(("service " + svc + " /system/bin/" + svc).encode() in
+              file(entries, "system/etc/init/" + svc + ".rc"), "服务声明错误 " + svc)
     verify_build(entries)
-    print("静态校验通过。AVB 未签名，摘要仅验证文件一致性。此检查不执行真机测试。")
+    print("静态校验通过。另请用 avbtool 和随附公钥验证签名。此检查不执行真机测试。")
 
 
 if __name__ == "__main__":
